@@ -1,0 +1,10 @@
+dist/
+*.exe
+*.zip
+*.sha256
+log.txt
+config.txt
+portable
+tmp/
+sessions/
+transcripts/
