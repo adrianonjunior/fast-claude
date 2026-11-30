@@ -141,7 +141,9 @@ if (-not (Test-Path $claude) -and -not (Get-Command claude -ErrorAction Silently
 # 7. start
 Start-Process "$Dir\FastClaude.exe"
 Say ''
-if ($Hotkey) { Say "  Done! Press $Hotkey anywhere to open Fast Claude." 'Green' }
+$current = $null
+if (Test-Path "$Dir\config.txt") { $current = (Get-Content "$Dir\config.txt" | Where-Object { $_ -match '^hotkey=' } | Select-Object -First 1) -replace '^hotkey=', '' }
+if ($current) { Say "  Done! Press $current anywhere to open Fast Claude." 'Green' }
 else { Say '  Done! Fast Claude is running: pick your shortcut in the window that opened.' 'Green' }
 Say '  Settings: tray icon > Settings, or type /settings in the window.'
 Say ''
