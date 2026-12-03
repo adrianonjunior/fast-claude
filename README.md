@@ -49,7 +49,7 @@ irm https://raw.githubusercontent.com/adrianonjunior/fast-claude/main/install.ps
 The installer:
 - downloads the latest release and checks its SHA-256;
 - installs it to `%LOCALAPPDATA%\FastClaude`;
-- adds Start menu shortcuts and starts it with Windows;
+- adds Start menu shortcuts and starts it with Windows (a hidden task also reopens it within 10 minutes if it was closed);
 - opens Fast Claude so you can pick your shortcut.
 
 Other ways:
@@ -144,7 +144,8 @@ You need only Windows, because `csc.exe` from .NET Framework 4 is built in. The 
 
 ### Troubleshooting
 
-- **The shortcut does nothing.** Another app may use it, so pick another in Settings. Check that Fast Claude is running: its icon should be in the tray.
+- **The shortcut does nothing.** Another app may use it, so pick another in Settings. Check that Fast Claude is running: its icon should be in the tray. If it was closed, it comes back within 10 minutes, or you can open it from the Start menu.
+- **Install from a terminal inside a packaged app.** The Claude Desktop terminal is one example: Windows may redirect `%LOCALAPPDATA%` and the registry into that app's private storage, so Fast Claude won't start with Windows. Run the installer from a normal PowerShell window instead.
 - **"Claude Code was not found"**. Install it (see Requirements), or set `claude_path=` in `config.txt`.
 - **"ended without an answer"**. Run `claude` in a terminal to check that you are signed in and online.
 - **Copilot key opens Copilot / Start.** Choose "Use the Copilot key" in Settings again. If PowerToys remaps the key, use the remapped shortcut instead.

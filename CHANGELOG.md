@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.1
+
+- Fast Claude now reopens by itself within 10 minutes if it was closed or killed, for example when Windows restarts the shell after updates without running startup apps again. A hidden scheduled task handles this, so no admin is needed, it works on battery, and it never pops the window.
+- Copilot key mode renews its keyboard hook after sleep and every 5 minutes, because Windows can silently drop hooks.
+- "Quit" from the tray explains that the app comes back, and how to turn that off.
+- The log now records start, exit and the reason, to help find problems.
+- Uninstaller removes the scheduled task.
+
 ## v1.0.0
 
 First public release.

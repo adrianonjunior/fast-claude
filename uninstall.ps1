@@ -10,6 +10,7 @@ param([switch]$KeepData)
 $ErrorActionPreference = 'Continue'
 $Dir = Join-Path $env:LOCALAPPDATA 'FastClaude'
 
+schtasks.exe /Delete /F /TN FastClaude 2>$null | Out-Null
 Get-Process FastClaude, FastClaudePC -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 600
 Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name FastClaude -ErrorAction SilentlyContinue

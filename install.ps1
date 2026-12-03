@@ -126,8 +126,17 @@ $lnk.Arguments = '--settings'
 $lnk.WorkingDirectory = $Dir
 $lnk.Save()
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-if ($NoStartup) { Remove-ItemProperty $run -Name FastClaude -ErrorAction SilentlyContinue }
-else { Set-ItemProperty $run -Name FastClaude -Value "`"$Dir\FastClaude.exe`"" }
+# Run key starts it at sign-in; Fast Claude itself then creates a hidden task that reopens it within
+# 10 minutes if it was closed or killed (Windows sometimes restarts the shell without running startup apps)
+$cfg = "$Dir\config.txt"
+$lines = @(); if (Test-Path $cfg) { $lines = @(Get-Content $cfg | Where-Object { $_ -notmatch '^autostart=' }) }
+$lines += "autostart=$(if ($NoStartup) { '0' } else { '1' })"
+[IO.File]::WriteAllLines($cfg, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
+if ($NoStartup) {
+    Remove-ItemProperty $run -Name FastClaude -ErrorAction SilentlyContinue
+    schtasks.exe /Delete /F /TN FastClaude 2>$null | Out-Null
+}
+else { Set-ItemProperty $run -Name FastClaude -Value "`"$Dir\FastClaude.exe`" --startup" }
 
 # 6. Claude Code check
 $claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
@@ -139,7 +148,7 @@ if (-not (Test-Path $claude) -and -not (Get-Command claude -ErrorAction Silently
 }
 
 # 7. start
-Start-Process "$Dir\FastClaude.exe"
+Start-Process "$Dir\FastClaude.exe" -ArgumentList '--startup'
 Say ''
 $current = $null
 if (Test-Path "$Dir\config.txt") { $current = (Get-Content "$Dir\config.txt" | Where-Object { $_ -match '^hotkey=' } | Select-Object -First 1) -replace '^hotkey=', '' }

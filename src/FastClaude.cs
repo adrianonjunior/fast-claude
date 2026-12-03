@@ -20,8 +20,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Fast Claude")]
 [assembly: System.Reflection.AssemblyProduct("Fast Claude")]
 [assembly: System.Reflection.AssemblyDescription("Quick Claude window for Windows (unofficial)")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.1")]
 
 static class Program
 {
@@ -32,11 +32,17 @@ static class Program
         Mutex mutex = new Mutex(true, "FastClaude_SingleInstance", out created);
         EventWaitHandle showEvt = new EventWaitHandle(false, EventResetMode.AutoReset, "FastClaude_Show");
         EventWaitHandle settingsEvt = new EventWaitHandle(false, EventResetMode.AutoReset, "FastClaude_Settings");
-        bool wantSettings = Array.IndexOf(Environment.GetCommandLineArgs(), "--settings") > 0;
-        if (!created) { (wantSettings ? settingsEvt : showEvt).Set(); return; }
+        string[] argv = Environment.GetCommandLineArgs();
+        bool wantSettings = Array.IndexOf(argv, "--settings") > 0;
+        bool startup = Array.IndexOf(argv, "--startup") > 0; // from autostart/watchdog: never pops the window
+        if (!created) { if (!startup) (wantSettings ? settingsEvt : showEvt).Set(); return; }
         Paths.Init();
         Cfg.Load();
         L.Init(Cfg.Get("lang", "auto"));
+        Log.W("iniciado v" + Application.ProductVersion + (startup ? " (startup)" : ""));
+        Application.ApplicationExit += delegate { Log.W("encerrado"); };
+        Microsoft.Win32.SystemEvents.SessionEnding += delegate (object s, Microsoft.Win32.SessionEndingEventArgs e) { Log.W("sessao terminando: " + e.Reason); };
+        if (startup && Cfg.Get("autostart", "1") == "1") Autostart.Set(true); // keeps the watchdog task pointing at this exe
         try { Native.SetProcessDPIAware(); } catch { }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -650,6 +656,18 @@ class QuickForm : Form
         t2.IsBackground = true;
         t2.Start();
 
+        // Windows may silently drop a keyboard hook (after sleep or a slow moment): renew it regularly
+        System.Windows.Forms.Timer renew = new System.Windows.Forms.Timer();
+        renew.Interval = 5 * 60 * 1000;
+        renew.Tick += delegate { if (hotkey != null && hotkey.Copilot && !settingsOpen) ApplyHotkey(); };
+        renew.Start();
+        Microsoft.Win32.SystemEvents.PowerModeChanged += delegate (object s, Microsoft.Win32.PowerModeChangedEventArgs e)
+        {
+            if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+            Log.W("voltou da suspensao");
+            try { BeginInvoke((MethodInvoker)delegate { if (!settingsOpen) ApplyHotkey(); }); } catch { }
+        };
+
         if (openSettings)
         {
             System.Windows.Forms.Timer st = new System.Windows.Forms.Timer();
@@ -684,6 +702,7 @@ class QuickForm : Form
 
     void OnHotkey()
     {
+        Log.W("atalho pressionado");
         if (cropping || settingsOpen) return;
         if (acting) { Stop(); Summon(false); }
         else if (Visible && !hideWhenFaded && Native.GetForegroundWindow() == Handle) FadeOut();
@@ -891,7 +910,19 @@ class QuickForm : Form
         menu.MenuItems.Add(L.T("Pasta dos registros de acompanhamento", "Watch logs folder"), delegate { try { Directory.CreateDirectory(transDir); Process.Start(transDir); } catch { } });
         menu.MenuItems.Add(L.T("Pasta das notas", "Notes folder"), delegate { try { Directory.CreateDirectory(notesDir); Process.Start(notesDir); } catch { } });
         menu.MenuItems.Add("-");
-        menu.MenuItems.Add(L.T("Sair", "Quit"), delegate { tray.Visible = false; watcher.Stop(); KillProc(); Application.Exit(); });
+        menu.MenuItems.Add(L.T("Sair", "Quit"), delegate
+        {
+            if (Autostart.IsOn())
+            {
+                DialogResult r = MessageBox.Show(
+                    L.T("O Fast Claude volta sozinho em até 10 minutos (ele se reabre se fechar). Para desligar de vez, desmarque \"Iniciar com o Windows\" em Configurações.\n\nFechar mesmo assim?",
+                        "Fast Claude comes back by itself within 10 minutes (it reopens if closed). To turn it off for good, uncheck \"Start with Windows\" in Settings.\n\nQuit anyway?"),
+                    "Fast Claude", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r != DialogResult.Yes) return;
+            }
+            Log.W("sair pelo menu");
+            tray.Visible = false; watcher.Stop(); KillProc(); Application.Exit();
+        });
         tray.ContextMenu = menu;
         tray.DoubleClick += delegate { Summon(true); };
 
@@ -1047,6 +1078,7 @@ class QuickForm : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; FadeOut(); return; }
+        Log.W("fechando: " + e.CloseReason);
         Native.UnregisterHotKey(Handle, HOTKEY_ID);
         CopilotHook.Uninstall();
         if (tray != null) tray.Visible = false;
@@ -3156,7 +3188,6 @@ class PillForm : Form
 class SettingsForm : Form
 {
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
     readonly Label box, boxHint, err;
     readonly CheckBox chkStart;
@@ -3240,7 +3271,7 @@ class SettingsForm : Form
         chkStart.Text = L.T("Iniciar com o Windows", "Start with Windows");
         chkStart.AutoSize = true;
         chkStart.Location = new Point(pad, y);
-        chkStart.Checked = StartsWithWindows();
+        chkStart.Checked = Autostart.IsOn();
         Controls.Add(chkStart);
         y += Theme.S(34);
 
@@ -3352,13 +3383,24 @@ class SettingsForm : Form
         }
         Cfg.Set("hotkey", pick.ToString());
         Cfg.Set("lang", cmbLang.SelectedIndex == 1 ? "pt" : cmbLang.SelectedIndex == 2 ? "en" : "auto");
+        Cfg.Set("autostart", chkStart.Checked ? "1" : "0");
         Cfg.Save();
-        SetStartWithWindows(chkStart.Checked);
+        Autostart.Set(chkStart.Checked);
         DialogResult = DialogResult.OK;
         Close();
     }
+}
 
-    static bool StartsWithWindows()
+// starts with Windows (Run key) and a scheduled task that reopens Fast Claude within 10 minutes if it was closed
+// or killed (e.g. when Windows restarts the shell after updates). "--startup" never pops the window.
+static class Autostart
+{
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string Task = "FastClaude";
+
+    static string Cmd { get { return "\"" + Application.ExecutablePath + "\" --startup"; } }
+
+    public static bool IsOn()
     {
         try
         {
@@ -3368,16 +3410,70 @@ class SettingsForm : Form
         catch { return false; }
     }
 
-    static void SetStartWithWindows(bool on)
+    public static void Set(bool on)
     {
         try
         {
             using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                if (on) k.SetValue("FastClaude", "\"" + Application.ExecutablePath + "\"");
+                if (on) k.SetValue("FastClaude", Cmd);
                 else if (k.GetValue("FastClaude") != null) k.DeleteValue("FastClaude");
             }
         }
-        catch (Exception ex) { Log.W("startup: " + ex.Message); }
+        catch (Exception ex) { Log.W("autostart run: " + ex.Message); }
+        // the task is created in the background so it never slows down startup
+        Thread t = new Thread(delegate ()
+        {
+            if (on)
+            {
+                // XML so the task also runs on battery and has no time limit (schtasks defaults: AC only, 72 h)
+                string xml = Path.Combine(Path.GetTempPath(), "fastclaude-task.xml");
+                try
+                {
+                    File.WriteAllText(xml, TaskXml(), Encoding.Unicode);
+                    SchTasks("/Create /F /TN " + Task + " /XML \"" + xml + "\"");
+                }
+                finally { try { File.Delete(xml); } catch { } }
+            }
+            else SchTasks("/Delete /F /TN " + Task);
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    static string X(string s) { return System.Security.SecurityElement.Escape(s); }
+
+    public static string TaskXml()
+    {
+        string start = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+            "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+            "  <RegistrationInfo><Description>Keeps Fast Claude running (reopens it if it was closed).</Description></RegistrationInfo>\r\n" +
+            "  <Triggers><TimeTrigger><Repetition><Interval>PT10M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>" +
+            "<StartBoundary>" + start + "</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>\r\n" +
+            "  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n" +
+            "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>" +
+            "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>" +
+            "<AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable>" +
+            "<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>" +
+            "<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>true</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle>" +
+            "<WakeToRun>false</WakeToRun><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>\r\n" +
+            "  <Actions Context=\"Author\"><Exec><Command>" + X(Application.ExecutablePath) + "</Command><Arguments>--startup</Arguments></Exec></Actions>\r\n" +
+            "</Task>\r\n";
+    }
+
+    static void SchTasks(string args)
+    {
+        try
+        {
+            ProcessStartInfo psi = new ProcessStartInfo("schtasks.exe", args);
+            psi.CreateNoWindow = true; psi.UseShellExecute = false;
+            psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+            Process p = Process.Start(psi);
+            string err = p.StandardError.ReadToEnd();
+            p.WaitForExit(15000);
+            if (p.ExitCode != 0 && args.StartsWith("/Create")) Log.W("autostart task: " + err.Trim());
+        }
+        catch (Exception ex) { Log.W("autostart task: " + ex.Message); }
     }
 }
